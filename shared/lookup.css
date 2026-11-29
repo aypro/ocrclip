@@ -34,6 +34,9 @@ li { white-space: pre-line; }
 .add.done { background: #2e5d3a; }
 .add.dup { background: #2e5d3a; opacity: 0.75; }
 .add.armed { background: #8a6418; opacity: 1; }
+.add.armed, .add.ctx { padding: 0 14px; font-size: 17px; }
+.add.sense.armed, .add.sense.ctx { padding: 0 10px; font-size: 14px; }
+.add.ctx { background: #2d4f6c; }
 #notice { position: fixed; z-index: 2; left: 0; right: 0; bottom: 16px; margin: 0 auto; width: fit-content; max-width: 90%; padding: 8px 16px;
     border-radius: 18px; background: #333; color: #fff; font-size: 18px; text-align: center; opacity: 0;
     transition: opacity 0.2s; pointer-events: none; }

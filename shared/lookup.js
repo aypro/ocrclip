@@ -58,13 +58,58 @@ function showNotice(message) {
     clearTimeout(notice.hide);
     notice.hide = setTimeout(() => notice.classList.remove('on'), 2500);
 }
-// An entry already in Anki: its + buttons become ✓, and adding another note takes a second tap.
+// An entry already in Anki: its + buttons become ✓, and a tap on one offers a choice (arm).
 function markAdded(e) {
     for (const b of results.querySelectorAll('.add[data-e="' + e + '"]')) {
-        if (b.classList.contains('done')) continue;
+        if (b.classList.contains('done') || b.classList.contains('armed')) continue;
         b.classList.add('dup');
         b.textContent = '✓';
     }
+}
+// A tapped ✓ becomes "New card", which adds another note, and gets an "Add to card" chip beside it, which adds this
+// capture's sentence and screenshot to the note already there. A followed link's word isn't in the captured text, so
+// it only gets "New card". Both go back to ✓ after a while.
+function arm(add) {
+    add.classList.add('armed');
+    add.textContent = 'New card';
+    if (current.q === undefined) {
+        const ctx = document.createElement('span');
+        ctx.className = 'add ctx' + (add.classList.contains('sense') ? ' sense' : '');
+        ctx.textContent = 'Add to card';
+        ctx.owner = add;
+        add.ctx = ctx;
+        add.after(ctx); // both float right, so it shows to the left of the button
+        showNotice('Already in Anki: add this sentence and picture to its card, or make a new card');
+    } else {
+        showNotice('Already in Anki. Tap again to add another');
+    }
+    clearTimeout(add.disarm);
+    add.disarm = setTimeout(() => disarm(add), 4000);
+}
+function disarm(add) {
+    clearTimeout(add.disarm);
+    add.classList.remove('armed');
+    if (add.ctx) add.ctx.remove();
+    add.ctx = null;
+    if (add.classList.contains('dup')) add.textContent = '✓';
+}
+function addContext(ctx) {
+    const add = ctx.owner;
+    if (ctx.classList.contains('busy')) return;
+    clearTimeout(add.disarm);
+    ctx.classList.add('busy');
+    ctx.textContent = '…';
+    setTimeout(() => {
+        const added = JSON.parse(OCRClip.addContextToAnki(+add.dataset.e, pos));
+        disarm(add);
+        if (added.error) {
+            showNotice(added.error);
+        } else {
+            add.classList.remove('dup');
+            add.classList.add('done');
+            showNotice(added.notice || 'Added this sentence and picture to the card');
+        }
+    }, 30);
 }
 function go(offset) {
     pos = offset;
@@ -79,22 +124,21 @@ function back() {
     if (history.length) render(history.pop());
 }
 results.addEventListener('click', (e) => {
+    const ctx = e.target.closest('.ctx');
+    if (ctx) {
+        addContext(ctx);
+        return;
+    }
     const add = e.target.closest('.add');
     if (add) {
         if (add.classList.contains('busy') || add.classList.contains('done')) return;
+        if (add.ctx && add.ctx.classList.contains('busy')) return;
         if (add.classList.contains('dup') && !add.classList.contains('armed')) {
-            add.classList.add('armed');
-            add.textContent = '+?';
-            showNotice('Already in Anki. Tap again to add another');
-            clearTimeout(add.disarm);
-            add.disarm = setTimeout(() => {
-                add.classList.remove('armed');
-                if (add.classList.contains('dup')) add.textContent = '✓';
-            }, 3000);
+            arm(add);
             return;
         }
-        clearTimeout(add.disarm);
-        add.classList.remove('dup', 'armed');
+        disarm(add);
+        add.classList.remove('dup');
         add.classList.add('busy');
         add.textContent = '…';
         const offset = current.q === undefined ? pos : -1; // where the word is in the captured text

@@ -82,7 +82,7 @@ class Bridge(QWebEngineUrlSchemeHandler):
         except ValueError:
             job.fail(QWebEngineUrlRequestJob.Error.RequestFailed)
             return
-        if method in ("addToAnki", "ankiExisting"):
+        if method in ("addToAnki", "addContextToAnki", "ankiExisting"):
             # AnkiConnect can take a while; only the page waits for it, as it does for AnkiDroid.
             def run():
                 self._reply.emit(job, b"application/json", self._call(method, args).encode())
@@ -122,6 +122,8 @@ class Bridge(QWebEngineUrlSchemeHandler):
         if method == "addToAnki":
             return json.dumps(self.app.add_to_anki(session, args["entry"], args["definition"], args["sense"],
                                                    args["offset"]))
+        if method == "addContextToAnki":
+            return json.dumps(self.app.add_context_to_anki(session, args["entry"], args["offset"]))
         if method == "translate":
             # After this request has been answered: translating touches the page, which is waiting on it.
             self.app.on_main(self.app.translate_now)

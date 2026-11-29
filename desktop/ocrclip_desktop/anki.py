@@ -67,6 +67,23 @@ class Anki:
         found = {n["fields"].get(field, {}).get("value") for n in self.invoke("notesInfo", notes=ids)}
         return {t for t in terms if t in found}
 
+    def newest_note(self, model: str, field: str, value: str) -> dict | None:
+        """
+        The newest note of [model] whose [field] is exactly [value] (the one the duplicate check found), as notesInfo
+        gives it, with its field values as a plain dict under "values"; None if there's none.
+        """
+        ids = self.invoke("findNotes", query=f'"note:{_quote(model)}" "{_quote(f"{field}:{value}")}"')
+        notes = [n for n in self.invoke("notesInfo", notes=ids) if n["fields"].get(field, {}).get("value") == value] \
+            if ids else []
+        if not notes:
+            return None
+        note = max(notes, key=lambda n: n["noteId"])  # note ids are creation times
+        note["values"] = {name: f["value"] for name, f in note["fields"].items()}
+        return note
+
+    def update_fields(self, note_id: int, fields: dict):
+        self.invoke("updateNoteFields", note={"id": note_id, "fields": fields})
+
     def store_media(self, name: str, data: bytes) -> str:
         """Stores [data] under [name] (replacing a file of that name) and returns the name Anki gave it."""
         return self.invoke("storeMediaFile", filename=name, data=base64.b64encode(data).decode())

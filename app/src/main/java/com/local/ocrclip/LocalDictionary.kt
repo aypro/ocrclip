@@ -138,6 +138,12 @@ class LocalDictionary(private val context: Context) {
      */
     @Volatile var anki: ((Entry, Definition, Int) -> Added)? = null
 
+    /**
+     * Set with [anki]: adds the context of the capture (the sentence, with the word at the offset, and the screenshot)
+     * to the note an entry's term already has.
+     */
+    @Volatile var ankiContext: ((Entry, Int) -> Added)? = null
+
     /** Set with [anki]: which of the given terms already have a note. Empty when Anki can't be asked. */
     @Volatile var ankiExisting: ((Collection<String>) -> Set<String>)? = null
 
@@ -158,7 +164,7 @@ class LocalDictionary(private val context: Context) {
             if (sense < 0) d else LookupPage.onlySense(d.glossary, sense)?.let { Definition(d.dictionary, d.tags, it) }
         }
         val add = anki
-        val added = when {
+        return answer(when {
             add == null -> Added("Anki isn't set up in OCR Clip's settings")
             e == null || d == null -> Added("That entry is gone, look it up again")
             else -> try {
@@ -166,9 +172,27 @@ class LocalDictionary(private val context: Context) {
             } catch (x: Exception) {
                 Added("Anki: ${x.message}")
             }
-        }
-        return JSONObject().putOpt("error", added.error).putOpt("notice", added.notice).toString()
+        })
     }
+
+    /** Adds the capture's sentence and screenshot to the note [entry]'s term already has; answers like [addToAnki]. */
+    @JavascriptInterface
+    fun addContextToAnki(entry: Int, offset: Int): String {
+        val e = shown?.entries?.getOrNull(entry)
+        val add = ankiContext
+        return answer(when {
+            add == null -> Added("Anki isn't set up in OCR Clip's settings")
+            e == null -> Added("That entry is gone, look it up again")
+            else -> try {
+                add(e, offset)
+            } catch (x: Exception) {
+                Added("Anki: ${x.message}")
+            }
+        })
+    }
+
+    private fun answer(added: Added) =
+        JSONObject().putOpt("error", added.error).putOpt("notice", added.notice).toString()
 
     @JavascriptInterface
     fun lookup(text: String, offset: Int): String = respond { find(text, offset) }

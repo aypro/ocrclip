@@ -416,6 +416,7 @@ class OcrService : AccessibilityService() {
             val ankiReady = prefs.ankiModel >= 0 && anki.installed && anki.permitted
             localDictionary.anki = if (ankiReady) ::addToAnki else null
             localDictionary.ankiExisting = if (ankiReady) ::existingInAnki else null
+            localDictionary.ankiContext = if (ankiReady) ::addContextToAnki else null
             val font = prefs.lookupFont
             val fontVersion = font?.let { "${it.name.hashCode()}-${it.lastModified()}" }
             lookup.showPage(LookupPage.page(this, text, fontVersion, panel = screen.panel))
@@ -491,6 +492,35 @@ class OcrService : AccessibilityService() {
         }
         error?.let { main.post { Toast.makeText(this, it, Toast.LENGTH_LONG).show() } }
         return LocalDictionary.Added(error, notice.takeIf { error == null })
+    }
+
+    /**
+     * Adds the context of the capture the lookup shows, its sentence with the word at [offset] in bold and its
+     * screenshot, to the newest note that has [entry]'s term, the one its ✓ stands for. Runs on the bridge thread.
+     */
+    private fun addContextToAnki(entry: LocalDictionary.Entry, offset: Int): LocalDictionary.Added = try {
+        val model = anki.model(prefs.ankiModel)
+        val note = model?.let { anki.newestNote(it, AnkiNote.termField(it.fields), entry.term) }
+        val sentence = AnkiNote.sentence(lookupText, offset, entry.length)
+        when {
+            model == null -> LocalDictionary.Added("The Anki note type is gone; pick one in OCR Clip's settings")
+            !AnkiNote.wantsContext(model.fields) -> LocalDictionary.Added("The note type has no Sentence or Picture field")
+            note == null -> LocalDictionary.Added("That card isn't in Anki anymore")
+            AnkiNote.hasSentence(model.fields, note.fields, sentence) ->
+                LocalDictionary.Added(notice = "This sentence is already on the card")
+            else -> {
+                val shot = Prefs.lookupScreenshot(this)
+                val picture = if (AnkiNote.wantsPicture(model.fields) && shot.exists()) {
+                    anki.addMedia(ShareProvider.screenshot, "ocrclip_${entry.term}")
+                } else null
+                anki.updateNote(note.id, AnkiNote.withContext(model.fields, note.fields, sentence, picture))
+                LocalDictionary.Added()
+            }
+        }
+    } catch (e: SecurityException) {
+        LocalDictionary.Added("Allow OCR Clip to use AnkiDroid in its settings")
+    } catch (e: Exception) {
+        LocalDictionary.Added("Anki: ${e.message}")
     }
 
     /** Gives AnkiDroid the recording of [entry]'s word and returns its stored file name, or null without one. */

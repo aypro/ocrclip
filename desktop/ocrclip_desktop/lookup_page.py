@@ -52,6 +52,7 @@ const OCRClip = (() => {
         lookup: (text, offset) => call('lookup', { text, offset }),
         lookupTerm: (term, reading) => call('lookupTerm', { term, reading }),
         addToAnki: (entry, definition, sense, offset) => call('addToAnki', { entry, definition, sense, offset }),
+        addContextToAnki: (entry, offset) => call('addContextToAnki', { entry, offset }),
         // The shared script expects a JSON array. Why Anki couldn't be asked is shown once per capture, not on
         // every lookup.
         ankiExisting: () => {

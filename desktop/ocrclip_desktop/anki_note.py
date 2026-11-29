@@ -48,6 +48,38 @@ def wants_audio(fields: list) -> bool:
     return any(_value_of(f) == "audio" for f in fields)
 
 
+def wants_context(fields: list) -> bool:
+    """Whether a note with [fields] can take another capture's context: it has a sentence or a picture field."""
+    return any(_value_of(f) in ("sentence", "picture") for f in fields)
+
+
+def has_sentence(fields: list, values: dict, sentence: str) -> bool:
+    """Whether a sentence field among [values] already holds [sentence], compared as text, without the markup."""
+    wanted = _text_of(sentence)
+    return bool(wanted) and any(_value_of(f) == "sentence" and wanted in _text_of(values.get(f, "")) for f in fields)
+
+
+def with_context(fields: list, values: dict, sentence: str, picture: str | None) -> dict:
+    """
+    The fields of an existing note that change to add another capture's context: [sentence] on a new line of its
+    sentence fields, and the screenshot [picture] (a stored media name, or None) after the pictures already there.
+    """
+    out = {}
+    for name in fields:
+        kind = _value_of(name)
+        added = sentence if kind == "sentence" else f'<img src="{_esc(picture)}">' if kind == "picture" and picture \
+            else ""
+        if not added:
+            continue
+        value = values.get(name, "")
+        out[name] = added if not value.strip() else f"{value}<br>{added}" if kind == "sentence" else value + added
+    return out
+
+
+def _text_of(html: str) -> str:
+    return "".join(re.sub(r"<[^>]*>", "", html).split())
+
+
 def term_field(fields: list) -> str:
     """The field the term goes in, which the duplicate check searches."""
     return next((f for f in fields if _value_of(f) == "term"), fields[0])
@@ -69,7 +101,7 @@ def fields(names: list, s: Source) -> dict:
         elif kind == "glossary":
             value = lookup_page.anki_glossary(e.definitions, s.styles)
         elif kind == "sentence":
-            value = _sentence(s)
+            value = sentence(s.text, s.offset, s.entry.length)
         elif kind == "picture":
             value = f'<img src="{_esc(s.picture)}">' if s.picture else ""
         elif kind == "audio":
@@ -90,10 +122,9 @@ def fields(names: list, s: Source) -> dict:
     return out
 
 
-def _sentence(s: Source) -> str:
-    """The captured text with the word in bold, as Lapis expects."""
-    text, start = s.text, s.offset
-    end = min(start + s.entry.length, len(text))
+def sentence(text: str, start: int, length: int) -> str:
+    """The captured [text] with the word ([length] characters at [start], -1 for none) in bold, as Lapis expects."""
+    end = min(start + length, len(text))
     if start < 0 or start >= end:
         html = _esc(text)
     else:

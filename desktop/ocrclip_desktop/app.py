@@ -327,10 +327,7 @@ class App(QObject):
         notice = None
         try:
             names = self.anki.fields(model)
-            picture = None
-            if anki_note.wants_picture(names) and session.screenshot and Path(session.screenshot).exists():
-                jpeg = _jpeg(Path(session.screenshot))
-                picture = self.anki.store_media(f"ocrclip_{hashlib.sha1(jpeg).hexdigest()[:16]}.jpg", jpeg)
+            picture = self._store_picture(session, names)
             audio = None
             if anki_note.wants_audio(names):
                 # A note without its recording is still worth having, so nothing here stops it.
@@ -355,6 +352,47 @@ class App(QObject):
             return {"error": f"Anki: {x}"}
         self.on_main(self._schedule_sync)
         return {"notice": notice} if notice else {}
+
+    def add_context_to_anki(self, session: Session, entry: int, offset: int) -> dict:
+        """
+        Adds the capture's sentence (the word at [offset] in bold) and screenshot to the newest note that has the
+        entry's term, the one its ✓ stands for.
+        """
+        entries = session.shown.entries if session.shown else []
+        e = entries[entry] if 0 <= entry < len(entries) else None
+        model = self.config["anki_model"]
+        if not model:
+            return {"error": "Set \"anki_model\" in ~/.config/ocrclip/settings.json"}
+        if e is None:
+            return {"error": "That entry is gone, look it up again"}
+        try:
+            names = self.anki.fields(model)
+            if not anki_note.wants_context(names):
+                return {"error": "The note type has no Sentence or Picture field"}
+            note = self.anki.newest_note(model, anki_note.term_field(names), e.term)
+            if note is None:
+                return {"error": "That card isn't in Anki anymore"}
+            word_offset = -1 if offset < 0 else utf16_to_index(session.text, offset)
+            sentence = anki_note.sentence(session.text, word_offset, e.length)
+            if anki_note.has_sentence(names, note["values"], sentence):
+                return {"notice": "This sentence is already on the card"}
+            picture = self._store_picture(session, names)
+            changed = anki_note.with_context(names, note["values"], sentence, picture)
+            if changed:
+                self.anki.update_fields(note["noteId"], changed)
+        except AnkiError as x:
+            return {"error": str(x)}
+        except Exception as x:
+            return {"error": f"Anki: {x}"}
+        self.on_main(self._schedule_sync)
+        return {}
+
+    def _store_picture(self, session: Session, names: list) -> str | None:
+        """Gives Anki the capture's screenshot, if the note type has a field for it, and returns its media name."""
+        if not anki_note.wants_picture(names) or not session.screenshot or not Path(session.screenshot).exists():
+            return None
+        jpeg = _jpeg(Path(session.screenshot))
+        return self.anki.store_media(f"ocrclip_{hashlib.sha1(jpeg).hexdigest()[:16]}.jpg", jpeg)
 
     def _schedule_sync(self):
         """(Re)starts the countdown to a sync, so cards reach AnkiWeb (and AnkiDroid) without waiting for Anki to close."""

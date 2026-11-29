@@ -44,6 +44,39 @@ object AnkiNote {
 
     fun wantsAudio(fields: List<String>) = fields.any { valueOf(it) == Value.AUDIO }
 
+    /** Whether a note with [fields] can take another capture's context: it has a sentence or a picture field. */
+    fun wantsContext(fields: List<String>) = fields.any { valueOf(it) == Value.SENTENCE || valueOf(it) == Value.PICTURE }
+
+    /** Whether a sentence field among [values] already holds [sentence], compared as text, without the markup. */
+    fun hasSentence(fields: List<String>, values: List<String>, sentence: String): Boolean {
+        val wanted = textOf(sentence)
+        return wanted.isNotEmpty() && fields.indices.any {
+            valueOf(fields[it]) == Value.SENTENCE && wanted in textOf(values.getOrElse(it) { "" })
+        }
+    }
+
+    /**
+     * [values] of an existing note with another capture's context added: [sentence] on a new line of its sentence
+     * fields, and the screenshot [picture] (a stored media name, or null) after the pictures already there.
+     */
+    fun withContext(fields: List<String>, values: List<String>, sentence: String, picture: String?): List<String> =
+        fields.mapIndexed { i, name ->
+            val value = values.getOrElse(i) { "" }
+            val added = when (valueOf(name)) {
+                Value.SENTENCE -> sentence
+                Value.PICTURE -> picture?.let { "<img src=\"${esc(it)}\">" }
+                else -> null
+            }
+            when {
+                added.isNullOrEmpty() -> value
+                value.isBlank() -> added
+                valueOf(name) == Value.SENTENCE -> "$value<br>$added"
+                else -> value + added
+            }
+        }
+
+    private fun textOf(html: String) = html.replace(Regex("<[^>]*>"), "").filterNot { it.isWhitespace() }
+
     /** The field [fields] puts the term in, which the duplicate check searches. */
     fun termField(fields: List<String>): String = fields.firstOrNull { valueOf(it) == Value.TERM } ?: fields[0]
 
@@ -54,7 +87,7 @@ object AnkiNote {
             Value.FURIGANA -> furigana(s.entry.term, s.entry.reading)
             Value.DEFINITION -> LookupPage.ankiGlossary(listOf(s.definition), s.styles, single = true)
             Value.GLOSSARY -> LookupPage.ankiGlossary(s.entry.definitions, s.styles)
-            Value.SENTENCE -> sentence(s)
+            Value.SENTENCE -> sentence(s.text, s.offset, s.entry.length)
             Value.PICTURE -> s.picture?.let { "<img src=\"${esc(it)}\">" } ?: ""
             Value.AUDIO -> s.audio?.let { "[sound:${esc(it)}]" } ?: ""
             Value.PITCH -> s.entry.pitches.flatMap { it.positions }.distinct().let {
@@ -68,11 +101,11 @@ object AnkiNote {
         }
     }
 
-    /** The captured text with the word in bold, as Lapis expects. */
-    private fun sentence(s: Source): String {
-        val text = s.text
-        val start = s.offset
-        val end = (start + s.entry.length).coerceAtMost(text.length)
+    /**
+     * The captured [text] with the word ([length] characters at [start], -1 for none) in bold, as Lapis expects.
+     */
+    fun sentence(text: String, start: Int, length: Int): String {
+        val end = (start + length).coerceAtMost(text.length)
         val html = if (start < 0 || start >= end) esc(text)
         else esc(text.substring(0, start)) + "<b>" + esc(text.substring(start, end)) + "</b>" + esc(text.substring(end))
         return html.replace("\n", "<br>")

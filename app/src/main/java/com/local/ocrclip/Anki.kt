@@ -18,6 +18,8 @@ class Anki(private val context: Context) {
 
     class Deck(val id: Long, val name: String)
 
+    class Note(val id: Long, val fields: List<String>)
+
     val installed get() = context.packageManager.resolveContentProvider(AUTHORITY, 0) != null
 
     val permitted get() = context.checkSelfPermission(PERMISSION) == PackageManager.PERMISSION_GRANTED
@@ -77,6 +79,29 @@ class Anki(private val context: Context) {
                 }
             } ?: error("AnkiDroid isn't answering; open it once")
         return terms.filterTo(HashSet()) { it in found }
+    }
+
+    /**
+     * The newest note of [model] (in any deck) whose [field] is exactly [value], the one the duplicate check found,
+     * or null if there's none.
+     */
+    fun newestNote(model: Model, field: String, value: String): Note? {
+        val index = model.fields.indexOf(field).takeIf { it >= 0 } ?: return null
+        val search = "mid:${model.id} ${searchQuote(field, value)}"
+        val notes = context.contentResolver.query(Uri.parse("$BASE/notes"), arrayOf("_id", "flds"), search, null, null)
+            ?.use { c ->
+                buildList<Note> { while (c.moveToNext()) add(Note(c.getLong(0), c.getString(1).split(FIELD_SEPARATOR))) }
+            } ?: error("AnkiDroid isn't answering; open it once")
+        // Note ids are creation times.
+        return notes.filter { it.fields.getOrNull(index) == value }.maxByOrNull { it.id }
+    }
+
+    /** Replaces all the fields of note [id]; [fields] must have one value per field of its note type. */
+    fun updateNote(id: Long, fields: List<String>) {
+        val values = ContentValues().apply { put("flds", fields.joinToString(FIELD_SEPARATOR)) }
+        if (context.contentResolver.update(Uri.parse("$BASE/notes/$id"), values, null, null) < 1) {
+            error("AnkiDroid didn't update the note")
+        }
     }
 
     /** `"field:value"` matching the whole field exactly: Anki reads `*` and `_` as wildcards unless escaped. */
