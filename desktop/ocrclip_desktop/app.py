@@ -4,6 +4,8 @@ reached) → clipboard → lookup window with the translation on top. OcrService
 a hotkey.
 """
 
+import errno
+import fcntl
 import fnmatch
 import hashlib
 import json
@@ -37,6 +39,11 @@ SYNC_DELAY = 120
 SYNC_INTERVAL = 600
 SPACE_BETWEEN_CJK = re.compile(r"(?<=[^\x00-\x7F])\s+(?=[^\x00-\x7F])")
 SERVER_NAME = f"ocrclip-{os.getuid()}"
+# A file written to an unnamed temporary file and then linked into the folder (QSaveFile, as omasnap 1.27 saves
+# screenshots) reports only create under its name; its close_write goes to the unnamed file. So a created image is
+# checked this often, this many times, until no one has it open for writing.
+CREATED_POLL_MS = 100
+CREATED_POLLS = 100
 
 
 def format_lines(lines: list[str], keep_newlines: bool) -> str:
@@ -93,6 +100,10 @@ class App(QObject):
         self.idle.start(60_000)
 
         self.watcher = None
+        self.created = {}  # name -> checks left, for images seen created but not yet complete
+        self.created_timer = QTimer(self)
+        self.created_timer.setInterval(CREATED_POLL_MS)
+        self.created_timer.timeout.connect(self._check_created)
         self._watch()
         self.tray = self._tray()
         self.config.listeners.append(self._config_changed)
@@ -118,11 +129,13 @@ class App(QObject):
             print(f"ocrclip: {directory} doesn't exist; checking again in 30 s")
             QTimer.singleShot(30_000, self._watch)
             return
+        self.created.clear()
         self.watcher = QProcess(self)
         self.watcher.setProgram("inotifywait")
-        # close_write: the file is complete; moved_to: tools that write a temporary file and rename it.
-        self.watcher.setArguments(["-m", "-q", "-e", "close_write", "-e", "moved_to", "--format", "%f",
-                                   str(directory)])
+        # close_write: the file is complete; moved_to: tools that write a temporary file and rename it; create: tools
+        # that link in an unnamed one (see CREATED_POLLS).
+        self.watcher.setArguments(["-m", "-q", "-e", "close_write", "-e", "moved_to", "-e", "create",
+                                   "--format", "%e %f", str(directory)])
         self.watcher.readyReadStandardOutput.connect(self._watched)
         self.watcher.finished.connect(self._watcher_ended)
         # Killing it on quit or for a new watch_dir reports a crash; only an unexpected one is worth saying.
@@ -138,9 +151,33 @@ class App(QObject):
     def _watched(self):
         directory = self.config.path_of("watch_dir")
         while self.watcher.canReadLine():
-            name = bytes(self.watcher.readLine()).decode("utf-8", "replace").rstrip("\n")
-            if name:
+            line = bytes(self.watcher.readLine()).decode("utf-8", "replace").rstrip("\n")
+            events, _, name = line.partition(" ")
+            events = events.split(",")
+            if not name or "ISDIR" in events:
+                continue
+            if "CREATE" not in events:
+                self.created.pop(name, None)
                 self.screenshot_added(directory / name)
+            elif Path(name).suffix.lower() in IMAGE_EXTENSIONS:
+                self.created[name] = CREATED_POLLS
+                self.created_timer.start()
+
+    def _check_created(self):
+        """Takes each created image once no one is writing it. One still written gets its own close_write."""
+        directory = self.config.path_of("watch_dir")
+        for name, left in list(self.created.items()):
+            path = directory / name
+            writing = _open_for_writing(path)
+            if writing is False:
+                del self.created[name]
+                self.screenshot_added(path)
+            elif writing is None or left <= 1:
+                del self.created[name]
+            else:
+                self.created[name] = left - 1
+        if not self.created:
+            self.created_timer.stop()
 
     def screenshot_added(self, path: Path):
         if path.suffix.lower() not in IMAGE_EXTENSIONS or not self.config["enabled"]:
@@ -556,6 +593,25 @@ class App(QObject):
         self.offline_ocr.close()
         self.translator.close()
         self.server.close()
+
+
+def _open_for_writing(path: Path) -> bool | None:
+    """Whether some process has [path] open for writing, as a read lease is refused then. None when it can't be told
+    (gone, empty, not ours, or a filesystem without leases): leave the file to its close_write."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        if os.fstat(fd).st_size == 0:
+            return None
+        fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_RDLCK)
+        fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_UNLCK)
+        return False
+    except OSError as e:
+        return True if e.errno == errno.EAGAIN else None
+    finally:
+        os.close(fd)
 
 
 def _jpeg(path: Path) -> bytes:
