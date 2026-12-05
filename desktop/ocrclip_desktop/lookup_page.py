@@ -35,6 +35,9 @@ DESKTOP_CSS = """
 #translation .note { color: #889; font-size: 13px; margin-top: 4px; }
 #translation .note:empty { display: none; }
 #translation a { color: #6cb4ff; cursor: pointer; text-decoration: underline; }
+/* QtWebEngine 6.14's Chromium draws classic, light scrollbars on the page and the scrolling boxes; they scroll by wheel
+   and keys without them, like Android's overlay ones. */
+* { scrollbar-width: none; }
 """
 
 # OCRClip as the Android WebView's JavaScript bridge offers it, synchronous like @JavascriptInterface: each call is a
