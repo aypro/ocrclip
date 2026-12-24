@@ -23,6 +23,7 @@ It runs as an accessibility service: hotkey → screenshot → optional crop to 
   - **Offline model** (Translate → Offline model): load a [CAT-Translate](https://huggingface.co/cyberagent/CAT-Translate-3.3b) GGUF, such as `CAT-Translate-3.3b` at Q4_K_M (2.1 GB), and the translation is made on the device instead, into English, streaming into the same popup. On the Retroid Pocket Nova that's about 1–2 s for a line and 4 s for a full text box; in testing a PS1 game in DuckStation kept a steady 60 fps meanwhile. Under **Translate with**, pick **DeepL** to use it only when DeepL fails or there's no connection, or **Offline model** to never call DeepL. It loads on the first translation and frees its memory (about 4 GB for the 3.3B) after 10 minutes without one. Needs an ARMv8.2 CPU with dot-product instructions, which every Retroid with Android 11 or later has.
   - **When neither can translate**: the DeepL web page opens over the game instead. The URL template defaults to `https://www.deepl.com/translator#ja/en/{text}`; change `en` to another language code (e.g. `de`), or point it at another translator.
 - **Second screen** (Lookup → Second screen): with a second display attached, such as the Retroid Dual Screen Add-on on the Pocket Nova, the dictionary, the Yomitan lookup and translations show on it instead of over the game, and the game keeps the gamepad. Tap the page to pick words, scroll or add Anki cards; ‹ steps back after following a link, and ✕ (or a tap on the black area around a translation) clears the screen until the next capture. While the setting is on the add-on stays black instead of mirroring the game. Without a second display everything opens over the game as before. Brightness: the add-on's own side buttons; Android keeps it at full brightness.
+- **Cards from Satori** (Lookup → Cards from Satori, off by default): lets the self-hosted satori-web reader, open in this device's browser, add its words to AnkiDroid. See [Cards from Satori](#cards-from-satori).
 - **Survives reboots**: Retroid firmware turns off third-party accessibility services on every boot. With a one-time adb grant, OCR Clip turns itself back on.
 
 ## Build
@@ -88,6 +89,16 @@ The recordings come from the Japanese collection of [Local Audio Server for Yomi
 
 When you tap **+**, the app looks for the word with the entry's reading, taking the first source that has it in the order NHK, Shinmeikai, JapanesePod101, then Forvo (whose recordings don't say which reading they are). A word without a recording still gets its note, and the page says there was no audio. The note type needs a field named ExpressionAudio (or Audio, WordAudio, VocabAudio, TermAudio).
 
+## Cards from Satori
+
+satori-web's **Add to Anki** button talks to [AnkiConnect](https://ankiweb.net/shared/info/2055492159), which only desktop Anki has. With **Lookup → Cards from Satori** on, OCR Clip answers in its place, on the same address (`127.0.0.1:8765`), and adds the cards to AnkiDroid.
+
+1. Install AnkiDroid and sync it, so that the deck and note type Satori uses are there. OCR Clip doesn't make them.
+2. Turn on **Let Satori add cards** and allow access to AnkiDroid. The accessibility service isn't needed for this.
+3. For recordings of the words, load an audio database (see above).
+
+It runs as a service of its own, with a notification, and starts again after a reboot. While the switch is off, nothing runs. It answers only this device, and only the site set in `AnkiBridge.ORIGIN`. Other apps on the device could pretend to be that site, and so read and add notes while it's on. Only one app can use the port, so it can't run next to AnkiconnectAndroid.
+
 ## Desktop (Linux)
 
 `desktop/` is OCR Clip for a Linux desktop (built for Omarchy/Hyprland). There's no hotkey: it watches your screenshots folder, and every new image is read and looked up. Take a screenshot in DuckStation (or with your desktop's screenshot tool), and a window opens with the text, the Yomitan lookup and the translation on top. The text goes to the clipboard too. It does the same as the Android app, with desktop parts:
@@ -118,7 +129,7 @@ o.window({ class = "^ocrclip$", title = "^OCR Clip$" }, {
 
 ## Privacy
 
-The service only intercepts the hotkeys. It reads the screen only when you press one. The last screenshot stays in the app's cache, and only so the region picker has something to draw on. Nothing leaves the device unless you pick the Google Lens engine or a web dictionary, or use the translate hotkey with DeepL (which sends the captured text to DeepL; the offline model doesn't). The offline Yomitan lookup runs entirely on the device. Anki notes go to AnkiDroid on the device, only when you tap +; AnkiDroid's own sync takes them from there.
+The service only intercepts the hotkeys. It reads the screen only when you press one. The last screenshot stays in the app's cache, and only so the region picker has something to draw on. Nothing leaves the device unless you pick the Google Lens engine or a web dictionary, or use the translate hotkey with DeepL (which sends the captured text to DeepL; the offline model doesn't). The offline Yomitan lookup runs entirely on the device. Anki notes go to AnkiDroid on the device, only when you tap + (or Add to Anki in Satori, with Cards from Satori on); AnkiDroid's own sync takes them from there.
 
 ## License
 

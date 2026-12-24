@@ -48,6 +48,7 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         ServiceEnabler.ensureEnabled(context)
         if (intent.action == ACTION_RECHECK) return
+        if (Prefs(context).ankiBridge) BridgeService.sync(context)
         val alarms = context.getSystemService(AlarmManager::class.java)
         RECHECK_DELAYS_MS.forEachIndexed { i, delay ->
             val pending = PendingIntent.getBroadcast(

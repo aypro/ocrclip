@@ -18,7 +18,7 @@ class Anki(private val context: Context) {
 
     class Deck(val id: Long, val name: String)
 
-    class Note(val id: Long, val fields: List<String>)
+    class Note(val id: Long, val fields: List<String>, val model: Long = -1)
 
     val installed get() = context.packageManager.resolveContentProvider(AUTHORITY, 0) != null
 
@@ -95,6 +95,19 @@ class Anki(private val context: Context) {
         // Note ids are creation times.
         return notes.filter { it.fields.getOrNull(index) == value }.maxByOrNull { it.id }
     }
+
+    /** Ids of the notes that match [search], in Anki's browser syntax. */
+    fun search(search: String): List<Long> =
+        // The provider answers a search without matches with no cursor at all.
+        context.contentResolver.query(Uri.parse("$BASE/notes"), arrayOf("_id"), search, null, null)?.use { c ->
+            buildList { while (c.moveToNext()) add(c.getLong(0)) }
+        } ?: emptyList()
+
+    /** Note [id] with its note type, or null when there's none. */
+    fun note(id: Long): Note? =
+        context.contentResolver.query(Uri.parse("$BASE/notes/$id"), arrayOf("_id", "flds", "mid"), null, null, null)?.use { c ->
+            if (c.moveToFirst()) Note(c.getLong(0), c.getString(1).split(FIELD_SEPARATOR), c.getLong(2)) else null
+        }
 
     /** Replaces all the fields of note [id]; [fields] must have one value per field of its note type. */
     fun updateNote(id: Long, fields: List<String>) {

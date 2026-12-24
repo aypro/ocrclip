@@ -147,6 +147,11 @@ class Prefs(context: Context) {
         get() = sp.getString("anki_tags", DEFAULT_ANKI_TAGS) ?: DEFAULT_ANKI_TAGS
         set(v) = sp.edit().putString("anki_tags", v).apply()
 
+    /** Whether [BridgeService] runs, so satori-web in this device's browser can add cards to AnkiDroid. */
+    var ankiBridge: Boolean
+        get() = sp.getBoolean("anki_bridge", false)
+        set(v) = sp.edit().putBoolean("anki_bridge", v).apply()
+
     var lastResult: String
         get() = sp.getString("last_result", "") ?: ""
         set(v) = sp.edit().putString("last_result", v).apply()

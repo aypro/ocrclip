@@ -113,8 +113,17 @@ class MainActivity : Activity() {
         window.navigationBarColor = Color.BLACK
         setContentView(buildRoot())
         val saved = savedInstanceState?.getString(KEY_SECTION)
-        showSection(Section.entries.firstOrNull { it.name == saved } ?: Section.CAPTURE)
+        showSection(Section.entries.firstOrNull { it.name == saved }
+            ?: if (fromSatori(intent)) Section.LOOKUP else Section.CAPTURE)
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (fromSatori(intent)) showSection(Section.LOOKUP)
+    }
+
+    /** Opened by satori-web's link for when it can't reach the bridge; [onResume] starts it again. */
+    private fun fromSatori(intent: Intent) = intent.data?.scheme == "ocrclip"
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
@@ -136,6 +145,8 @@ class MainActivity : Activity() {
         }
         showAudio()
         showModel()
+        BridgeService.changed = { refresh() }
+        if (prefs.ankiBridge) BridgeService.sync(this)
     }
 
     override fun onPause() {
@@ -146,6 +157,7 @@ class MainActivity : Activity() {
         localDictionary.close()
         audio.changed = null
         model.changed = null
+        BridgeService.changed = null
     }
 
     private fun refresh() {
@@ -550,6 +562,28 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(WRAP, dpi(40)).apply { topMargin = dpi(10) })
         refreshers += { font.visibility = if (prefs.dictionaryMode == Prefs.DICT_LOCAL) View.VISIBLE else View.GONE }
 
+        val satori = left.section("Cards from Satori")
+        satori.card(switchRow(Pos.SINGLE, "Let Satori add cards", { prefs.ankiBridge }) { on ->
+            prefs.ankiBridge = on
+            BridgeService.sync(this)
+            if (on && anki.installed && !anki.permitted) requestPermissions(arrayOf(Anki.PERMISSION), REQUEST_ANKI)
+        })
+        val satoriHelp = helper("")
+        satori.addView(satoriHelp)
+        refreshers += {
+            satoriHelp.text = when {
+                !prefs.ankiBridge -> "Lets satori-web in this device's browser add words to AnkiDroid. Runs in the " +
+                    "background with a notification."
+                !anki.installed -> "Install AnkiDroid first."
+                !anki.permitted -> "OCR Clip needs your permission to use AnkiDroid. Turn this off and on to be asked again."
+                BridgeService.state == BridgeService.State.PORT_TAKEN ->
+                    "Another app uses port ${AnkiBridge.PORT}, such as AnkiconnectAndroid. Close it, then turn this off and on."
+                BridgeService.state == BridgeService.State.ON ->
+                    "On. Satori picks its own deck and note type; the word audio comes from the database under Anki."
+                else -> "Not running. Turn this off and on."
+            }
+        }
+
         val ankiBox = left.section("Anki")
         ankiGroup = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         ankiBox.addView(ankiGroup)
@@ -561,7 +595,9 @@ class MainActivity : Activity() {
             "and the screenshot. Fields are filled by name, like Yomitan fills Lapis (Expression, MainDefinition, " +
             "Sentence, Picture…). Word audio fills ExpressionAudio from an android.db made on a PC by the Anki add-on " +
             "Local Audio Server for Yomichan (Generate Android database)."))
-        refreshers += { ankiBox.visibility = if (prefs.dictionaryMode == Prefs.DICT_LOCAL) View.VISIBLE else View.GONE }
+        refreshers += {
+            ankiBox.visibility = if (prefs.dictionaryMode == Prefs.DICT_LOCAL || prefs.ankiBridge) View.VISIBLE else View.GONE
+        }
 
         // Right column: what the chosen mode needs. Built once and shown or hidden, so typing keeps focus.
         val local = right.section("Yomitan dictionaries")
@@ -846,7 +882,10 @@ class MainActivity : Activity() {
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        if (requestCode == REQUEST_ANKI) showAnki()
+        if (requestCode == REQUEST_ANKI) {
+            showAnki()
+            refresh()
+        }
     }
 
     private fun pickFonts() {
