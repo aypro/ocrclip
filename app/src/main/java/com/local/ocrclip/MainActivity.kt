@@ -585,17 +585,40 @@ class MainActivity : Activity() {
         }
 
         val ankiBox = left.section("Anki")
+        ankiBox.addView(segmented(listOf(Prefs.ANKI_DEVICE to "AnkiDroid", Prefs.ANKI_SERVER to "Server"), { prefs.ankiTarget }) {
+            prefs.ankiTarget = it
+            showAnki()
+        }, LinearLayout.LayoutParams(MATCH, dpi(48)).apply { bottomMargin = dpi(10) })
+        val serverBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        for (f in listOf(
+            field("Address (https://…/cards)", prefs.ankiServer, InputType.TYPE_TEXT_VARIATION_URI) { prefs.ankiServer = it },
+            field("User", prefs.ankiServerUser, InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) { prefs.ankiServerUser = it },
+            field("Password", prefs.ankiServerPassword, InputType.TYPE_TEXT_VARIATION_PASSWORD, mono = true) {
+                prefs.ankiServerPassword = it
+            },
+        )) serverBox.addView(f.first, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dpi(10) })
+        ankiBox.addView(serverBox)
         ankiGroup = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         ankiBox.addView(ankiGroup)
         audioGroup = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         ankiBox.addView(audioGroup, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dpi(10) })
         val (tagsField, _) = field("Tags", prefs.ankiTags, InputType.TYPE_TEXT_VARIATION_NORMAL) { prefs.ankiTags = it }
         ankiBox.addView(tagsField, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dpi(10) })
-        ankiBox.addView(helper("+ next to a definition adds a note to AnkiDroid: the word, that definition, the sentence " +
-            "and the screenshot. Fields are filled by name, like Yomitan fills Lapis (Expression, MainDefinition, " +
-            "Sentence, Picture…). Word audio fills ExpressionAudio from an android.db made on a PC by the Anki add-on " +
-            "Local Audio Server for Yomichan (Generate Android database)."))
+        val ankiHelp = helper("")
+        ankiBox.addView(ankiHelp)
         refreshers += {
+            val server = prefs.ankiTarget == Prefs.ANKI_SERVER
+            serverBox.visibility = if (server) View.VISIBLE else View.GONE
+            // The database also serves the cards from Satori, which go to AnkiDroid either way.
+            audioGroup.visibility = if (server && !prefs.ankiBridge) View.GONE else View.VISIBLE
+            ankiHelp.text = "+ next to a definition adds a note to ${if (server) "the Anki server" else "AnkiDroid"}: the word, " +
+                "that definition, the sentence and the screenshot. Fields are filled by name, like Yomitan fills Lapis " +
+                "(Expression, MainDefinition, Sentence, Picture…). " + if (server) {
+                    "Word audio comes from the server. It only answers at home; when it can't be reached, nothing is added."
+                } else {
+                    "Word audio fills ExpressionAudio from an android.db made on a PC by the Anki add-on Local Audio " +
+                        "Server for Yomichan (Generate Android database)."
+                }
             ankiBox.visibility = if (prefs.dictionaryMode == Prefs.DICT_LOCAL || prefs.ankiBridge) View.VISIBLE else View.GONE
         }
 
@@ -760,6 +783,10 @@ class MainActivity : Activity() {
     /** AnkiDroid's state, or the note type and deck rows once OCR Clip may use it. */
     private fun showAnki() {
         ankiGroup.removeAllViews()
+        if (prefs.ankiTarget == Prefs.ANKI_SERVER) {
+            showChoices(prefs.ankiServerModel, prefs.ankiServerDeck, { pickOnServer(true) }, { pickOnServer(false) })
+            return
+        }
         val (status, problem) = when {
             !anki.installed -> "Not installed" to "Install AnkiDroid to add notes from the lookup."
             !anki.permitted -> "Needs access" to "OCR Clip needs your permission to add notes to AnkiDroid."
@@ -784,13 +811,18 @@ class MainActivity : Activity() {
                     prefs.ankiModelName = it.name
                 }
         }
-        val model = row(Pos.TOP, minHeight = 62) { pickAnkiModel() }
-        model.addView(twoLine("Note type", prefs.ankiModelName.ifEmpty { "Choose a note type" }).first,
+        showChoices(prefs.ankiModelName, prefs.ankiDeckName, { pickAnkiModel() }, { pickAnkiDeck() })
+    }
+
+    /** The note type and deck rows. */
+    private fun showChoices(modelName: String, deckName: String, pickModel: () -> Unit, pickDeck: () -> Unit) {
+        val model = row(Pos.TOP, minHeight = 62, onClick = pickModel)
+        model.addView(twoLine("Note type", modelName.ifEmpty { "Choose a note type" }).first,
             LinearLayout.LayoutParams(0, WRAP, 1f))
         model.addView(icon(R.drawable.ic_expand, p.onVar), LinearLayout.LayoutParams(dpi(20), dpi(20)))
         ankiGroup.card(model)
-        val deck = row(Pos.BOTTOM, minHeight = 62) { pickAnkiDeck() }
-        deck.addView(twoLine("Deck", prefs.ankiDeckName.ifEmpty { "Default" }).first, LinearLayout.LayoutParams(0, WRAP, 1f))
+        val deck = row(Pos.BOTTOM, minHeight = 62, onClick = pickDeck)
+        deck.addView(twoLine("Deck", deckName.ifEmpty { "Default" }).first, LinearLayout.LayoutParams(0, WRAP, 1f))
         deck.addView(icon(R.drawable.ic_expand, p.onVar), LinearLayout.LayoutParams(dpi(20), dpi(20)))
         ankiGroup.card(deck)
     }
@@ -879,6 +911,26 @@ class MainActivity : Activity() {
             prefs.ankiDeckName = decks.first { it.id == id }.name
             showAnki()
         }
+    }
+
+    /** Asks the server for its note types or decks, which also shows whether the address and sign-in are right. */
+    private fun pickOnServer(models: Boolean) {
+        Thread {
+            val names = runCatching { ServerCards(prefs).let { if (models) it.models() else it.decks() } }
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                names.onFailure {
+                    val reason = if (it is Cards.Failure) it.message else "Anki server: ${it.message}"
+                    Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
+                }.onSuccess { list ->
+                    val current = if (models) prefs.ankiServerModel.ifEmpty { "Lapis+" } else prefs.ankiServerDeck.ifEmpty { "Default" }
+                    choose(if (models) "Note type" else "Deck", list.map { it to it }, current) { name ->
+                        if (models) prefs.ankiServerModel = name else prefs.ankiServerDeck = name
+                        showAnki()
+                    }
+                }
+            }
+        }.start()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -1077,7 +1129,10 @@ class MainActivity : Activity() {
                         Triple(true, "Translations stay on this device", "Offline model")
                     else -> Triple(false, "Translate text → translator site", host(prefs.translateUrl, "Your URL template"))
                 },
-                if (prefs.dictionaryMode == Prefs.DICT_LOCAL && prefs.ankiModel >= 0) {
+                if (prefs.dictionaryMode == Prefs.DICT_LOCAL && prefs.ankiTarget == Prefs.ANKI_SERVER &&
+                    prefs.ankiServerModel.isNotEmpty()) {
+                    Triple(false, "Notes → your Anki server", "Word, sentence, screenshot; only when you tap +")
+                } else if (prefs.dictionaryMode == Prefs.DICT_LOCAL && prefs.ankiTarget == Prefs.ANKI_DEVICE && prefs.ankiModel >= 0) {
                     Triple(true, "Notes → AnkiDroid", "Word, sentence, screenshot; only when you tap +")
                 } else {
                     Triple(true, "No Anki notes", "Set up in Lookup")

@@ -1,13 +1,18 @@
 """
 Anki through AnkiConnect (desktop Anki's add-on, in place of AnkiDroid's content provider in Anki.kt), and word
 recordings from the Local Audio Server for Yomichan add-on running in the same Anki.
+
+With `anki_target` "server", both come from a card service on a home server instead, which answers the same requests and
+needs no Anki here.
 """
 
 import base64
+import http.client
 import json
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 
 
 SYNC_TIMEOUT = 300
@@ -25,8 +30,14 @@ class Anki:
     def __init__(self, config):
         self.config = config
 
+    @property
+    def server(self) -> bool:
+        return self.config["anki_target"] == "server"
+
     def invoke(self, action: str, timeout: float = 10, **params):
         body = json.dumps({"action": action, "version": 6, "params": params}).encode()
+        if self.server:
+            return self._ask_server(body)
         request = urllib.request.Request(self.config["anki_connect"], data=body,
                                          headers={"Content-Type": "application/json"})
         try:
@@ -38,6 +49,32 @@ class Anki:
             if isinstance(getattr(e, "reason", None), TimeoutError):
                 raise AnkiError("Anki didn't answer in time") from e
             raise AnkiError("Anki isn't running (AnkiConnect can't be reached)") from e
+        if reply.get("error"):
+            raise AnkiError(reply["error"])
+        return reply.get("result")
+
+    def _ask_server(self, body: bytes, again: bool = True):
+        if not self.config["anki_server"]:
+            raise AnkiError('Set "anki_server" in ~/.config/ocrclip/settings.json')
+        sign_in = f"{self.config['anki_server_user']}:{self.config['anki_server_password']}".encode()
+        request = urllib.request.Request(self.config["anki_server"], data=body, headers={
+            "Content-Type": "application/json", "Authorization": "Basic " + base64.b64encode(sign_in).decode()})
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                reply = json.loads(response.read())
+        except urllib.error.HTTPError as e:
+            raise AnkiError({
+                401: "The Anki server refused the sign-in", 403: "The Anki server only answers at home",
+                502: "The Anki server isn't running", 503: "The Anki server isn't running", 504: "The Anki server isn't running",
+            }.get(e.code, f"The Anki server failed (HTTP {e.code})")) from e
+        except (OSError, http.client.HTTPException) as e:
+            # The answer may be all that was lost. Asking again is safe: cards carry a request ID.
+            lost = isinstance(e, (TimeoutError, ConnectionResetError, http.client.HTTPException))
+            if again and lost:
+                return self._ask_server(body, again=False)
+            raise AnkiError("The Anki server can't be reached") from e
+        except ValueError as e:
+            raise AnkiError("The Anki server's answer couldn't be read") from e
         if reply.get("error"):
             raise AnkiError(reply["error"])
         return reply.get("result")
@@ -90,10 +127,22 @@ class Anki:
 
     def add_note(self, model: str, fields: dict, tags: list):
         deck = self.config["anki_deck"] or "Default"
-        self.invoke("addNote", note={
+        request = {"requestId": str(uuid.uuid4())} if self.server else {}  # AnkiConnect refuses what it doesn't know
+        self.invoke("addNote", **request, note={
             "deckName": deck, "modelName": model, "fields": fields, "tags": tags,
             "options": {"allowDuplicate": True},  # the page asks for a second tap first
         })
+
+    def store_audio(self, term: str, reading: str) -> str | None:
+        """Stores the word's first recording and returns its media name; None when it has none. Raises as [audio] does."""
+        name = f"ocrclip_{term}" if not reading or reading == term else f"ocrclip_{term}_{reading}"
+        if self.server:
+            try:
+                return self.invoke("storeWordAudio", term=term, reading=reading, filename=name)
+            except AnkiError as e:
+                raise AudioUnavailable(str(e)) from e
+        clip = self.audio(term, reading)
+        return self.store_media(f"{name}.{clip[1]}", clip[0]) if clip else None
 
     def audio(self, term: str, reading: str) -> tuple[bytes, str] | None:
         """

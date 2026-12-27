@@ -413,7 +413,7 @@ class OcrService : AccessibilityService() {
             runCatching { Prefs.lastScreenshot(this).copyTo(Prefs.lookupScreenshot(this), overwrite = true) }
             localDictionary.backSteps = 0
             lookupText = text
-            val ankiReady = prefs.ankiModel >= 0 && anki.installed && anki.permitted
+            val ankiReady = cards().ready
             localDictionary.anki = if (ankiReady) ::addToAnki else null
             localDictionary.ankiExisting = if (ankiReady) ::existingInAnki else null
             localDictionary.ankiContext = if (ankiReady) ::addContextToAnki else null
@@ -457,38 +457,30 @@ class OcrService : AccessibilityService() {
     private fun lookupFile(path: String): File? = if (path == "/font") prefs.lookupFont else null
 
     /**
-     * Adds a note for [definition] of [entry] to AnkiDroid, with the screenshot of the capture the lookup shows,
-     * and the word's recording when the note type has a field for it and an audio database is loaded. Runs on the
-     * lookup page's bridge thread.
+     * Adds a note for [definition] of [entry] to AnkiDroid or the server ([cards]), with the screenshot of the
+     * capture the lookup shows, and the word's recording when the note type has a field for it and there are
+     * recordings. Runs on the lookup page's bridge thread.
      */
     private fun addToAnki(
         entry: LocalDictionary.Entry, definition: LocalDictionary.Definition, offset: Int,
     ): LocalDictionary.Added {
+        val cards = cards()
         var notice: String? = null
         val error = try {
-            val model = anki.model(prefs.ankiModel)
-            if (model == null) {
-                "The Anki note type is gone; pick one in OCR Clip's settings"
-            } else {
-                val shot = Prefs.lookupScreenshot(this)
-                val picture = if (AnkiNote.wantsPicture(model.fields) && shot.exists()) {
-                    anki.addMedia(ShareProvider.screenshot, "ocrclip_${entry.term}")
-                } else null
-                val audio = if (AnkiNote.wantsAudio(model.fields) && LocalAudio.loaded(this)) {
-                    // A note without its recording is still worth having, so nothing here stops it.
-                    runCatching { addAudio(entry) }.getOrNull().also { if (it == null) notice = "No audio for this word" }
-                } else null
-                val fields = AnkiNote.fields(model.fields, AnkiNote.Source(
-                    entry, definition, lookupText, offset, picture, audio, localDictionary.styles,
-                ))
-                val deck = prefs.ankiDeck.takeIf { it >= 0 } ?: Anki.DEFAULT_DECK
-                anki.addNote(model.id, deck, fields, prefs.ankiTags.split(' ').filter { it.isNotBlank() })
-                null
-            }
-        } catch (e: SecurityException) {
-            "Allow OCR Clip to use AnkiDroid in its settings"
+            val names = cards.fields()
+            val shot = Prefs.lookupScreenshot(this)
+            val picture = if (AnkiNote.wantsPicture(names) && shot.exists()) cards.picture(shot, entry.term) else null
+            val audio = if (AnkiNote.wantsAudio(names) && cards.hasAudio) {
+                // A note without its recording is still worth having, so nothing here stops it.
+                runCatching { cards.audio(entry) }.getOrNull().also { if (it == null) notice = "No audio for this word" }
+            } else null
+            val fields = AnkiNote.fields(names, AnkiNote.Source(
+                entry, definition, lookupText, offset, picture, audio, localDictionary.styles,
+            ))
+            cards.add(fields, prefs.ankiTags.split(' ').filter { it.isNotBlank() })
+            null
         } catch (e: Exception) {
-            "Anki: ${e.message}"
+            ankiError(e)
         }
         error?.let { main.post { Toast.makeText(this, it, Toast.LENGTH_LONG).show() } }
         return LocalDictionary.Added(error, notice.takeIf { error == null })
@@ -499,41 +491,38 @@ class OcrService : AccessibilityService() {
      * screenshot, to the newest note that has [entry]'s term, the one its ✓ stands for. Runs on the bridge thread.
      */
     private fun addContextToAnki(entry: LocalDictionary.Entry, offset: Int): LocalDictionary.Added = try {
-        val model = anki.model(prefs.ankiModel)
-        val note = model?.let { anki.newestNote(it, AnkiNote.termField(it.fields), entry.term) }
+        val cards = cards()
+        val names = cards.fields()
+        val note = cards.newestNote(entry.term)
         val sentence = AnkiNote.sentence(lookupText, offset, entry.length)
         when {
-            model == null -> LocalDictionary.Added("The Anki note type is gone; pick one in OCR Clip's settings")
-            !AnkiNote.wantsContext(model.fields) -> LocalDictionary.Added("The note type has no Sentence or Picture field")
+            !AnkiNote.wantsContext(names) -> LocalDictionary.Added("The note type has no Sentence or Picture field")
             note == null -> LocalDictionary.Added("That card isn't in Anki anymore")
-            AnkiNote.hasSentence(model.fields, note.fields, sentence) ->
+            AnkiNote.hasSentence(names, note.fields, sentence) ->
                 LocalDictionary.Added(notice = "This sentence is already on the card")
             else -> {
                 val shot = Prefs.lookupScreenshot(this)
-                val picture = if (AnkiNote.wantsPicture(model.fields) && shot.exists()) {
-                    anki.addMedia(ShareProvider.screenshot, "ocrclip_${entry.term}")
-                } else null
-                anki.updateNote(note.id, AnkiNote.withContext(model.fields, note.fields, sentence, picture))
+                val picture = if (AnkiNote.wantsPicture(names) && shot.exists()) cards.picture(shot, entry.term) else null
+                cards.update(note, AnkiNote.withContext(names, note.fields, sentence, picture))
                 LocalDictionary.Added()
             }
         }
-    } catch (e: SecurityException) {
-        LocalDictionary.Added("Allow OCR Clip to use AnkiDroid in its settings")
     } catch (e: Exception) {
-        LocalDictionary.Added("Anki: ${e.message}")
+        LocalDictionary.Added(ankiError(e))
     }
 
-    /** Gives AnkiDroid the recording of [entry]'s word and returns its stored file name, or null without one. */
-    private fun addAudio(entry: LocalDictionary.Entry): String? {
-        val clip = LocalAudio.find(this, entry.term, entry.reading) ?: return null
-        Prefs.lookupAudio(this, clip.extension).writeBytes(clip.bytes)
-        val name = if (entry.reading.isEmpty() || entry.reading == entry.term) entry.term else "${entry.term}_${entry.reading}"
-        return anki.addMedia(ShareProvider.audio(clip.extension), "ocrclip_$name")
+    private fun cards(): Cards =
+        if (prefs.ankiTarget == Prefs.ANKI_SERVER) ServerCards(prefs) else DeviceCards(this, anki, prefs)
+
+    private fun ankiError(e: Exception) = when (e) {
+        is SecurityException -> "Allow OCR Clip to use AnkiDroid in its settings"
+        is Cards.Failure -> e.message
+        else -> "Anki: ${e.message}"
     }
 
-    /** Which of [terms] already have a note of the chosen type; empty if AnkiDroid can't be asked. */
+    /** Which of [terms] already have a note of the chosen type; empty if Anki can't be asked. */
     private fun existingInAnki(terms: Collection<String>): Set<String> = try {
-        anki.model(prefs.ankiModel)?.let { anki.existing(it.id, AnkiNote.termField(it.fields), terms) } ?: emptySet()
+        cards().existing(terms)
     } catch (e: Exception) {
         emptySet()
     }

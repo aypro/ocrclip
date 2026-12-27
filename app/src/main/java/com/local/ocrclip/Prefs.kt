@@ -124,6 +124,32 @@ class Prefs(context: Context) {
     val lookupFont: File?
         get() = lookupFontName.takeIf { it.isNotEmpty() }?.let { fontFile(filesDir, it) }?.takeIf { it.exists() }
 
+    /** Where the lookup's + buttons add notes: AnkiDroid ([ANKI_DEVICE]) or the card service at [ankiServer]. */
+    var ankiTarget: String
+        get() = sp.getString("anki_target", ANKI_DEVICE) ?: ANKI_DEVICE
+        set(v) = sp.edit().putString("anki_target", v).apply()
+
+    var ankiServer: String
+        get() = sp.getString("anki_server", "") ?: ""
+        set(v) = sp.edit().putString("anki_server", v).apply()
+
+    var ankiServerUser: String
+        get() = sp.getString("anki_server_user", "") ?: ""
+        set(v) = sp.edit().putString("anki_server_user", v).apply()
+
+    var ankiServerPassword: String
+        get() = sp.getString("anki_server_password", "") ?: ""
+        set(v) = sp.edit().putString("anki_server_password", v).apply()
+
+    /** The server's note type and deck, by name; ids are only known to AnkiDroid here. */
+    var ankiServerModel: String
+        get() = sp.getString("anki_server_model", "") ?: ""
+        set(v) = sp.edit().putString("anki_server_model", v).apply()
+
+    var ankiServerDeck: String
+        get() = sp.getString("anki_server_deck", "") ?: ""
+        set(v) = sp.edit().putString("anki_server_deck", v).apply()
+
     /** AnkiDroid note type the lookup's + buttons add to; -1 until one is picked. The name is only shown. */
     var ankiModel: Long
         get() = sp.getLong("anki_model", -1)
@@ -185,6 +211,8 @@ class Prefs(context: Context) {
         const val DEFAULT_TRANSLATE_URL = "https://www.deepl.com/translator#ja/en/{text}"
         const val DEFAULT_DEEPL_TARGET = "EN-US"
         const val DEFAULT_ANKI_TAGS = "ocrclip"
+        const val ANKI_DEVICE = "device"
+        const val ANKI_SERVER = "server"
 
         fun lastScreenshot(context: Context) = File(context.cacheDir, "last_screenshot.jpg")
 

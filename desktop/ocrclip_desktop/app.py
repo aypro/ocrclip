@@ -369,16 +369,11 @@ class App(QObject):
             if anki_note.wants_audio(names):
                 # A note without its recording is still worth having, so nothing here stops it.
                 try:
-                    clip = self.anki.audio(e.term, e.reading)
+                    audio = self.anki.store_audio(e.term, e.reading)
+                    if audio is None:
+                        notice = "No audio for this word"
                 except AudioUnavailable as x:
-                    clip = None
                     notice = f"Added without audio: {x}"
-                if clip is None:
-                    notice = notice or "No audio for this word"
-                else:
-                    data, extension = clip
-                    stem = e.term if not e.reading or e.reading == e.term else f"{e.term}_{e.reading}"
-                    audio = self.anki.store_media(f"ocrclip_{stem}.{extension}", data)
             word_offset = -1 if offset < 0 else utf16_to_index(session.text, offset)
             fields = anki_note.fields(names, anki_note.Source(e, d, session.text, word_offset, picture, audio,
                                                               self.dictionary.styles))
@@ -433,7 +428,7 @@ class App(QObject):
 
     def _schedule_sync(self):
         """(Re)starts the countdown to a sync, so cards reach AnkiWeb (and AnkiDroid) without waiting for Anki to close."""
-        if not self.config["anki_sync"]:
+        if not self.config["anki_sync"] or self.anki.server:  # the server syncs by itself
             return
         delay = SYNC_DELAY
         if self.last_sync is not None:

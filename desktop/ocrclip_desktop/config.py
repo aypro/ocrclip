@@ -52,6 +52,10 @@ DEFAULTS = {
     "anki_sync": True,  # sync Anki with AnkiWeb a little after cards are added
     "anki_connect": "http://127.0.0.1:8765",
     "local_audio": "http://127.0.0.1:5050",
+    "anki_target": "device",  # device: the Anki on this computer (the two above); server: the card service below
+    "anki_server": "",  # e.g. https://anki.example.org/cards
+    "anki_server_user": "",
+    "anki_server_password": "",
     "region": None,  # [left, top, right, bottom] as fractions of the image
     "crop_skip": ["screenshot-*"],  # omasnap's shots are already the region the user picked
     "skip": [],
